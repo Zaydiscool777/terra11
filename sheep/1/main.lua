@@ -1,5 +1,3 @@
-local lurker = require "../lurker"
-
 local speed = 500
 X, Y = 0, 0
 
@@ -7,7 +5,7 @@ function love.load()
 end
 
 function love.update(dt)
-	lurker.update()
+	-- lurker.update()
 	if love.keyboard.isDown("right") then
 		X = X + speed * dt
 	end
