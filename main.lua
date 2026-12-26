@@ -1,73 +1,166 @@
 local lurker = require "lurker"
 
-local pos = {0, 0}
 local TILELEN = 50
 
-local OnKey = {}
-function OnKey.left() pos[1] = pos[1] - 1 end
-function OnKey.right() pos[1] = pos[1] + 1 end
-function OnKey.up() pos[2] = pos[2] + 1 end
-function OnKey.down() pos[2] = pos[2] - 1 end
-setmetatable(OnKey, {
-	__index = function(_, _k)
-		return function()
-			-- warn("key doesn't exist: ", k)
-		end
-	end
-})
-
-local objs = {
-	['.'] = false;
-	['#'] = love.graphics.newImage("assets/wall.png");
-	['p'] = love.graphics.newImage("assets/player.png");
-	['o'] = love.graphics.newImage("assets/crate.png")
+local STEP = {
+	up    = { 0, -1};
+	down  = { 0,  1};
+	left  = {-1,  0};
+	right = { 1,  0};
 }
 
-local function fromload(l)
-	local i_ = {}
-	for i in l:gmatch("(.-)\r?\n") do
-		local j_ = {}
-		for j = 1, #i do
-			table.insert(j_, loadmap[i:sub(j, j)])
-		end
-		table.insert(i_, j_)
-	end
-	return i_
+-- grid[y][x] is a list of the objects in that cell
+local grid = {}
+
+local Object = {}
+Object.__index = Object
+
+function Object.new(ch, image)
+	return setmetatable({
+		char = ch;
+		image = image;
+		dir = nil -- "up", "down", "left", "right"
+	}, Object)
 end
 
-local load = fromload [[
-#####
-#p..#
-#...#
-#####
+-- what each level character stands for; every one placed gets its own Object
+local images = {
+	['#'] = love.graphics.newImage("assets/wall.png");
+	['p'] = love.graphics.newImage("assets/player.png");
+	['o'] = love.graphics.newImage("assets/crate.png");
+}
+
+local function cell(x, y)
+	grid[y] = grid[y] or {}
+	grid[y][x] = grid[y][x] or {}
+	return grid[y][x]
+end
+
+function Object:put(x, y)
+	table.insert(cell(x, y), self)
+end
+
+function Object:remove(x, y)
+	local objs = cell(x, y)
+	for i, o in ipairs(objs) do
+		if o == self then
+			table.remove(objs, i)
+			return
+		end
+	end
+end
+
+-- the position one step from x, y in direction d
+local function to(x, y, d)
+	return x + STEP[d][1], y + STEP[d][2]
+end
+
+-- loops over object, x, y; only those matching ch, if it is given.
+-- The list is made up front, so the grid can be changed inside the loop.
+function Object.iter(ch)
+	local found = {}
+	for y, row in pairs(grid) do
+		for x, objs in pairs(row) do
+			for _, o in ipairs(objs) do
+				if not ch or o.char == ch then
+					table.insert(found, {o, x, y})
+				end
+			end
+		end
+	end
+	local i = 0
+	return function()
+		i = i + 1
+		if found[i] then
+			return found[i][1], found[i][2], found[i][3]
+		end
+	end
+end
+
+local function fromload(l)
+	grid = {}
+	local y = 0
+	for line in l:gmatch("(.-)\r?\n") do
+		y = y + 1
+		for x = 1, #line do
+			local ch = line:sub(x, x)
+			if images[ch] then
+				Object.new(ch, images[ch]):put(x, y)
+			end
+		end
+	end
+end
+
+-- [ > p | o ] -> [ > p | > o ]
+local function rule()
+	for p, x, y in Object.iter('p') do
+		if p.dir then
+			for _, o in ipairs(cell(to(x, y, p.dir))) do
+				if o.char == 'o' then
+					o.dir = p.dir
+				end
+			end
+		end
+	end
+end
+
+-- Moves whatever has a free cell ahead, repeating until nothing else can move:
+-- a crate has to leave its cell before the player can enter it.
+local function move()
+	local moved
+	repeat
+		moved = false
+		for o, x, y in Object.iter() do
+			if o.dir then
+				local xo, yo = to(x, y, o.dir)
+				if #cell(xo, yo) == 0 then
+					o:remove(x, y)
+					o:put(xo, yo)
+					o.dir = nil
+					moved = true
+				end
+			end
+		end
+	until not moved
+
+	-- anything still holding a direction was blocked
+	for o in Object.iter() do
+		o.dir = nil
+	end
+end
+
+local function turn(dir)
+	for p in Object.iter('p') do
+		p.dir = dir
+	end
+	rule()
+	move()
+end
+
+local on_key = {}
+for dir in pairs(STEP) do
+	on_key[dir] = function() turn(dir) end
+end
+
+fromload [[
+#######
+#p....#
+#..o..#
+#..o..#
+#.....#
+#######
 ]]
 
 function love.update()
 	lurker.update()
-	-- local width, height = love.graphics.getDimensions()
 end
 
 function love.draw()
---[[ 
-	for ky, row in ipairs(load) do
-		for kx, v in ipairs(row) do
-			if v then
-				love.graphics.draw(
-					v,
-					(kx - 1) * TILELEN,
-					(ky - 1) * TILELEN
-				)
-			end
-		end
+	for o, x, y in Object.iter() do
+		love.graphics.draw(o.image, (x - 1) * TILELEN, (y - 1) * TILELEN)
 	end
-	love.graphics.draw(
-		playerImage,
-		pos[1] * TILELEN,
-		- pos[2] * TILELEN
-	)
- ]]
 end
 
-function love.keypressed(key, _, _)
-	OnKey[key]()
+function love.keypressed(key)
+	if on_key[key] then on_key[key]() end
 end
